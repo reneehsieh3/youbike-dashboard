@@ -1,0 +1,14 @@
+.streamlit/secrets.toml
+.env
+
+
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+
+# Mac 系統檔
+.DS_Store
+
+# 臺北逐筆借還原始檔太大了！！用 src/build_od.py 彙總後的結果才上傳
+data/raw/trips/
+*.zip

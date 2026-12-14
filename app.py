@@ -1,156 +1,170 @@
 import os
+
 import pandas as pd
 import plotly.express as px
+import pydeck as pdk
 import streamlit as st
 
-st.set_page_config(page_title="全臺 YouBike 站點分析儀表板", layout="wide")
-st.title("🚲 全臺 YouBike 2.0 站點分布與軌道接駁分析")
+from src import flow_model as fm
 
+st.set_page_config(page_title="YouBike 區域移動估計", layout="wide")
+
+# 之後可以做調整功能！
+TOP_N = 60          # 地圖上畫前＿＿大流向
+INTENSITY = 0.5     # 外縣市使用強度（相對臺北）
+
+# 讀資料 
+WATCH = [fm.PATHS[k] for k in ["stations", "districts", "rail", "hourly", "od"]]
 
 @st.cache_data
-def load_data(file_mtime: float):
-    df_stations = pd.read_csv("data/processed/stations_cleaned.csv")
-    df_stations = df_stations.dropna(subset=["lat", "lon", "total_docks"]).copy()
-    df_stations["nearest_rail_dist_m"] = df_stations["nearest_rail_dist_m"].fillna(0)
+def load_all(file_mtimes: tuple):
+    stations = fm.load_stations()
+    rail = fm.load_rail(stations)
+    hourly = fm.load_taipei_hourly(stations)
+    real_od = fm.load_real_od()
+    districts = fm.build_districts(stations, rail)
+    beta = 0.6   # 要再想一下
+    if real_od is not None:
+        beta = fm.calibrate_beta(real_od[(real_od.o_county == "臺北市") & (real_od.d_county == "臺北市")],
+                                 districts[districts.county == "臺北市"].reset_index(drop=True))
+    return stations, rail, hourly, real_od, districts, beta
 
-    df_districts = pd.read_csv("data/processed/district_features.csv")
-    df_districts = df_districts.dropna(subset=["docks_per_10k_pop"]).copy()
-    return df_stations, df_districts
 
+mtimes = tuple(os.path.getmtime(p) if p.exists() else 0 for p in WATCH)
+stations, rail, hourly, real_od, districts, beta = load_all(mtimes)
+counties = sorted(districts["county"].unique(), key=lambda c: (c != "臺北市", c))
 
-df, df_dist = load_data(os.path.getmtime("data/processed/district_features.csv"))
+#側邊控制欄
+st.sidebar.title("控制面板")
+county = st.sidebar.selectbox("檢視範圍", ["全臺"] + counties)
 
-# 左側邊欄：縣市篩選器
-st.sidebar.header("篩選條件")
-counties = ["全部縣市"] + sorted(df["county"].dropna().unique().tolist())
-selected_county = st.sidebar.selectbox("選擇縣市", counties)
+st.sidebar.subheader("圖層")
+show_bike = st.sidebar.checkbox("YouBike 站點", True)
+show_metro = st.sidebar.checkbox("捷運／輕軌站", True)
+show_tra = st.sidebar.checkbox("臺鐵車站", False)
+show_flow = st.sidebar.checkbox("區域移動（弧線）", county != "全臺", disabled=county == "全臺",
+                                help="請先選擇一個縣市")
 
-if selected_county != "全部縣市":
-    filtered_df = df[df["county"] == selected_county].copy()
-    filtered_dist = df_dist[df_dist["county"] == selected_county].copy()
-    zoom_level = 11
+st.sidebar.subheader("底圖")
+MAPBOX_STYLES = {"深色": "mapbox://styles/mapbox/dark-v11",
+                 "街道": "mapbox://styles/mapbox/streets-v12",
+                 "淺色": "mapbox://styles/mapbox/light-v11",
+                 "衛星": "mapbox://styles/mapbox/satellite-streets-v12"}
+try:
+    mapbox_token = st.secrets.get("MAPBOX_TOKEN", "")
+except Exception:            # 沒有 .streamlit/secrets.toml 時不要讓程式壞掉
+    mapbox_token = ""
+if mapbox_token:
+    basemap = st.sidebar.radio("地圖樣式", list(MAPBOX_STYLES), horizontal=True)
 else:
-    filtered_df = df.copy()
-    filtered_dist = df_dist.copy()
-    zoom_level = 7
+    basemap = None
+    st.sidebar.caption("未設定 Mapbox token，使用 Carto 底圖")
 
-# 頂部關鍵指標卡片
-col1, col2, col3 = st.columns(3)
-col1.metric("總站點數", f"{len(filtered_df):,} 站")
-col2.metric("總車柱數", f"{int(filtered_df['total_docks'].sum()):,} 柱")
-col3.metric("平均距最近軌道站", f"{filtered_df['nearest_rail_dist_m'].mean():.0f} 公尺")
+# 計算區域移動
+flows, kind = None, None
+if county != "全臺":
+    flows, kind = fm.estimate_flows(districts, county, hourly, real_od, beta, INTENSITY)
 
-# 圖①：全臺／各縣市站點互動地圖
-st.subheader(f"📍 {selected_county} YouBike 站點互動地圖")
-center_coords = {
-    "lat": float(filtered_df["lat"].mean()),
-    "lon": float(filtered_df["lon"].mean()),
-}
+# 標題與指標
+st.title("YouBike 區域移動估計")
+if county == "全臺":
+    st.caption("全臺站點與軌道車站分布。選擇左側縣市可查看該縣市的區域移動。")
+else:
+    badge = {"真實（逐筆紀錄）": "🟢", "真實總量＋模型流向": "🟡", "模型推估": "🟠"}[kind]
+    st.caption(f"{badge} 資料型態：**{kind}**")
 
-fig_map = px.scatter_map(
-    filtered_df,
-    lat="lat",
-    lon="lon",
-    color="nearest_rail_dist_m",
-    size="total_docks",
-    size_max=14,
-    color_continuous_scale="Viridis_r",
-    range_color=[0, 1500],
-    hover_name="station_name",
-    hover_data={
-        "county_town": True,
-        "total_docks": True,
-        "nearest_rail_station": True,
-        "nearest_rail_system": True,
-        "nearest_rail_dist_m": True,
-        "lat": False,
-        "lon": False,
-    },
-    labels={
-        "county_town": "行政區",
-        "total_docks": "總車柱數",
-        "nearest_rail_station": "最近軌道站",
-        "nearest_rail_system": "軌道系統",
-        "nearest_rail_dist_m": "距軌道站(公尺)",
-    },
-    center=center_coords,
-    zoom=zoom_level,
-    height=560,
-)
-fig_map.update_layout(map_style="open-street-map", margin={"r": 0, "t": 0, "l": 0, "b": 0})
-st.plotly_chart(fig_map, width="stretch")
+sel_st = stations if county == "全臺" else stations[stations["county"] == county]
+sel_rail = rail if county == "全臺" else rail[rail["county"] == county]
+c1, c2, c3, c4 = st.columns(4)
+c1.metric("YouBike 站點", f"{len(sel_st):,}")
+c2.metric("車柱數", f"{int(sel_st['total_docks'].sum()):,}")
+c3.metric("軌道車站", f"{len(sel_rail):,}")
+if flows is not None:
+    c4.metric("每日區域移動量", f"{flows['trips_day'].sum():,.0f} 次")
+else:
+    c4.metric("涵蓋縣市", f"{stations['county'].nunique()}")
 
-st.divider()
+# 地圖 
+sel_st = sel_st.assign(tip=sel_st["name"] + "｜車柱 " + sel_st["total_docks"].astype(int).astype(str))
+sel_rail = sel_rail.assign(tip=sel_rail["station_name"] + "（" + sel_rail["system_name"] + "）")
 
-# 下方雙欄排版：圖② 與 圖③
-left_col, right_col = st.columns(2)
+layers = []
+if show_bike:
+    layers.append(pdk.Layer("ScatterplotLayer", sel_st, get_position="[lon, lat]",
+                            get_radius="total_docks * 3", radius_min_pixels=1.5,
+                            get_fill_color=[255, 200, 0, 160], pickable=True))
+for flag, k, color in [(show_metro, "捷運／輕軌", [0, 160, 255, 230]),
+                       (show_tra, "臺鐵", [255, 80, 80, 230])]:
+    if flag:
+        layers.append(pdk.Layer("ScatterplotLayer", sel_rail[sel_rail["kind"] == k],
+                                get_position="[lon, lat]", get_radius=120, radius_min_pixels=4,
+                                get_fill_color=color, stroked=True, get_line_color=[255, 255, 255],
+                                line_width_min_pixels=1, pickable=True))
+if show_flow and flows is not None:
+    arcs = flows[flows["o_town"] != flows["d_town"]].nlargest(TOP_N, "trips_day").copy()
+    arcs["w"] = 1 + 9 * arcs["trips_day"] / arcs["trips_day"].max()
+    arcs["tip"] = (arcs["o_town"] + " → " + arcs["d_town"] + "："
+                   + arcs["trips_day"].round(0).astype(int).astype(str) + " 次/日")
+    layers.append(pdk.Layer("ArcLayer", arcs, get_source_position="[o_lon, o_lat]",
+                            get_target_position="[d_lon, d_lat]", get_width="w",
+                            get_source_color=[255, 140, 0, 200], get_target_color=[0, 220, 200, 200],
+                            pickable=True))
 
-# 圖②：各行政區「每萬人車柱數」排行榜
-with left_col:
-    rank_title = "全臺前 15 名" if selected_county == "全部縣市" else f"{selected_county}各行政區"
-    st.subheader(f"📊 {rank_title}：每萬人車柱數排行")
+view_src = sel_st if len(sel_st) else stations
+view = pdk.ViewState(latitude=float(view_src["lat"].mean()), longitude=float(view_src["lon"].mean()),
+                     zoom=6.8 if county == "全臺" else 10.5, pitch=35 if show_flow else 0)
+tooltip = {"text": "{tip}"}
 
-    top_dist = filtered_dist.sort_values("docks_per_10k_pop", ascending=False).head(15)
-    fig_bar = px.bar(
-        top_dist,
-        x="docks_per_10k_pop",
-        y="county_town",
-        orientation="h",
-        color="docks_per_10k_pop",
-        color_continuous_scale="Teal",
-        hover_data={
-            "population": ":,.0f",
-            "station_count": True,
-            "total_docks": True,
-            "stations_per_10k_pop": True,
-            "docks_per_10k_pop": ":.2f",
-        },
-        labels={
-            "county_town": "行政區",
-            "docks_per_10k_pop": "每萬人車柱數",
-            "stations_per_10k_pop": "每萬人站數",
-            "population": "總人口數",
-            "station_count": "站點數",
-            "total_docks": "總車柱數",
-        },
-        height=480,
-    )
-    fig_bar.update_layout(
-        yaxis={"categoryorder": "total ascending"},
-        coloraxis_showscale=False,
-        margin={"r": 10, "t": 10, "l": 10, "b": 10},
-    )
-    st.plotly_chart(fig_bar, width="stretch")
+if mapbox_token:
+    deck = pdk.Deck(layers=layers, initial_view_state=view, tooltip=tooltip,
+                    map_provider="mapbox", map_style=MAPBOX_STYLES[basemap],
+                    api_keys={"mapbox": mapbox_token})
+else:
+    deck = pdk.Deck(layers=layers, initial_view_state=view, tooltip=tooltip,
+                    map_provider="carto", map_style="dark")
+st.pydeck_chart(deck, height=560)
+st.caption("黃點：YouBike（大小＝車柱數）　藍點：捷運／輕軌　紅點：臺鐵　弧線：橘色起點 → 青色終點")
 
-# 圖③：軌道距離 vs. 車柱規模分析圖
-with right_col:
-    st.subheader("🚉 軌道距離區間 vs. 單站車柱規模")
+# 全臺：各縣市排行
+if county == "全臺":
+    st.subheader("各縣市站點概況")
+    summary = districts.groupby("county", as_index=False).agg(
+        站點數=("n_stations", "sum"), 車柱數=("docks", "sum"), 人口=("population", "sum"))
+    summary["每萬人車柱數"] = (summary["車柱數"] / summary["人口"] * 1e4).round(1)
+    st.plotly_chart(px.bar(summary.sort_values("每萬人車柱數"), x="每萬人車柱數", y="county",
+                           orientation="h", labels={"county": ""}, height=420), width="stretch")
+    st.stop()
 
-    bins = [-1, 200, 500, 1000, float("inf")]
-    band_labels = [
-        "200m 以內 (出站即達)",
-        "200–500m (步行 5 分鐘)",
-        "500–1000m (社區接駁)",
-        "1000m 以上 (非軌道區)",
-    ]
-    filtered_df["dist_band"] = pd.cut(
-        filtered_df["nearest_rail_dist_m"], bins=bins, labels=band_labels
-    )
+# 縣市：分頁 
+tab1, tab2, tab3 = st.tabs(["區域移動矩陣", "時段型態", "模型說明"])
 
-    fig_box = px.box(
-        filtered_df,
-        x="dist_band",
-        y="total_docks",
-        color="dist_band",
-        category_orders={"dist_band": band_labels},
-        labels={
-            "dist_band": "距離最近軌道站區間",
-            "total_docks": "單站總車柱數",
-        },
-        height=480,
-    )
-    fig_box.update_layout(
-        showlegend=False,
-        margin={"r": 10, "t": 10, "l": 10, "b": 10},
-    )
-    st.plotly_chart(fig_box, width="stretch")
+with tab1:
+    mat = flows.pivot_table(index="o_town", columns="d_town", values="trips_day", aggfunc="sum").round(0)
+    fig = px.imshow(mat, text_auto=".0f", color_continuous_scale="YlGnBu", aspect="auto",
+                    labels={"x": "還車行政區", "y": "借車行政區", "color": "次/日"},
+                    height=max(420, 26 * len(mat)))
+    st.plotly_chart(fig, width="stretch")
+    if kind != "真實（逐筆紀錄）":
+        st.info("此矩陣的流向為模型推估。臺北市執行 src/build_od.py 產生 od_district.csv 後，會自動改用真實起訖資料。")
+
+with tab2:
+    if county == "臺北市":
+        hm = hourly[hourly["county"] == county].pivot_table(index="town", columns="hour", values="net_day").round(1)
+        st.plotly_chart(px.imshow(hm, color_continuous_scale="RdBu", color_continuous_midpoint=0, aspect="auto",
+                                  labels={"x": "小時", "y": "", "color": "淨流量 次/日"}, height=460),
+                        width="stretch")
+        st.caption("真實資料：115 年 9 月逐筆借還紀錄。藍＝還車多於借車（車堆積），紅＝借車多於還車（缺車）。")
+    else:
+        prof = fm.hourly_profile(hourly)
+        est = pd.DataFrame({"小時": range(24), "預估騎乘量": (prof * flows["trips_day"].sum()).round(0)})
+        st.plotly_chart(px.bar(est, x="小時", y="預估騎乘量", height=380), width="stretch")
+        st.caption("外縣市沒有逐時資料，套用臺北市的 24 小時騎乘分布估計。")
+
+with tab3:
+    st.markdown(f"""
+- **模型**：雙重約束重力模型　T<sub>ij</sub> = A<sub>i</sub>O<sub>i</sub> · B<sub>j</sub>D<sub>j</sub> · e<sup>−β d<sub>ij</sub></sup>
+- **O、D（各區借出、還入總量）**：臺北市用 9 月逐筆紀錄的真實數字；外縣市用車柱數 × 臺北每車柱每日騎乘
+  （{fm.taipei_rate(districts, hourly):.2f} 次）× 使用強度 {INTENSITY} 估計。
+- **d（距離）**：行政區中心（站點平均座標）間的直線距離；同區騎乘用站點到中心的平均距離。
+- **β = {beta:.2f}**：{"已用真實起訖資料校正（讓模型平均騎乘距離＝實際平均）" if real_od is not None else "尚未校正，為預設值；產生 od_district.csv 後會自動校正"}。
+""", unsafe_allow_html=True)
