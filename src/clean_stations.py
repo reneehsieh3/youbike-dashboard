@@ -1,51 +1,83 @@
 import glob
 import os
+import re
 import geopandas as gpd
 import pandas as pd
 
 
 def normalize_tw_name(text: str) -> str:
-    """統一將 '台' 轉為 '臺' 並去除空白，避免行政區比對失敗"""
+    """移除所有空白與隱藏換行符號，並統一將 '台' 轉為 '臺'"""
     if pd.isna(text):
         return ""
-    return str(text).replace(" ", "").replace(" ", "").replace("台", "臺").strip()
+    cleaned = re.sub(r"\s+", "", str(text))
+    return cleaned.replace("台", "臺")
 
 
 def load_population_data(csv_path: str) -> pd.DataFrame:
-    """讀取內政部各鄉鎮市區人口密度 CSV（自動偵測表頭列）"""
-    for enc in ["utf-8-sig", "utf-8", "cp950"]:
+    """自動相容單欄（區域別/site_id）與雙欄（縣市名稱+鄉鎮市區名稱）的政府人口 CSV"""
+    raw = None
+    for enc in ["utf-8-sig", "utf-8", "cp950", "big5"]:
         try:
             raw = pd.read_csv(csv_path, header=None, encoding=enc, dtype=str)
             break
         except UnicodeDecodeError:
             continue
 
-    # 尋找包含 site_id 或 區域別 的那一列作為正式欄位名稱
+    if raw is None:
+        raise ValueError("無法讀取 population_raw.csv，請確認檔案為 CSV 格式")
+
     header_idx = 0
-    for i in range(min(5, len(raw))):
+    keywords = ["site_id", "區域別", "COUNTY", "TOWN", "縣市", "鄉鎮", "人口"]
+    for i in range(min(10, len(raw))):
         row_str = " ".join(raw.iloc[i].fillna("").tolist())
-        if "site_id" in row_str or "區域別" in row_str:
+        if any(k in row_str for k in keywords):
             header_idx = i
             break
 
     df = raw.iloc[header_idx + 1 :].copy()
-    df.columns = raw.iloc[header_idx].str.strip().tolist()
+    cols = [re.sub(r"\s+", "", str(c)) for c in raw.iloc[header_idx].tolist()]
+    df.columns = cols
 
-    # 對應欄位名稱（支援英文代碼或中文表頭）
-    site_col = "site_id" if "site_id" in df.columns else [c for c in df.columns if "區域" in c][0]
-    pop_col = "people_total" if "people_total" in df.columns else [c for c in df.columns if "人口數" in c][0]
-    dens_col = "population_density" if "population_density" in df.columns else [c for c in df.columns if "密度" in c][0]
+    if "site_id" in cols:
+        site_series = df["site_id"].apply(normalize_tw_name)
+    elif any("區域" in c for c in cols):
+        site_col = [c for c in cols if "區域" in c][0]
+        site_series = df[site_col].apply(normalize_tw_name)
+    else:
+        county_candidates = [
+            c for c in cols
+            if ("代碼" not in c and "ID" not in c) and (c == "COUNTY" or "縣市" in c)
+        ]
+        town_candidates = [
+            c for c in cols
+            if ("代碼" not in c and "ID" not in c) and (c == "TOWN" or "鄉鎮" in c or "區名" in c)
+        ]
+        if not county_candidates or not town_candidates:
+            raise KeyError(f"無法辨識行政區欄位，目前偵測到的欄位為：{cols}")
 
-    df = df[[site_col, pop_col, dens_col]].copy()
-    df.columns = ["county_town", "population", "pop_density"]
+        county_s = df[county_candidates[0]].apply(normalize_tw_name)
+        town_s = df[town_candidates[0]].apply(normalize_tw_name)
+        site_series = pd.Series(
+            [t if (c and t.startswith(c)) else (c + t) for c, t in zip(county_s, town_s)],
+            index=df.index,
+        )
 
-    # 清理數值與過濾非行政區說明列
-    df["county_town"] = df["county_town"].apply(normalize_tw_name)
-    df["population"] = pd.to_numeric(df["population"].str.replace(",", ""), errors="coerce")
-    df["pop_density"] = pd.to_numeric(df["pop_density"].str.replace(",", ""), errors="coerce")
-    df = df.dropna(subset=["population"]).drop_duplicates(subset=["county_town"])
+    pop_candidates = [c for c in cols if c in ("people_total", "P_CNT") or "人口數" in c or "總人口" in c]
+    dens_candidates = [c for c in cols if c in ("population_density", "P_DEN") or "密度" in c]
+    if not pop_candidates:
+        raise KeyError(f"無法辨識人口數欄位，目前偵測到的欄位為：{cols}")
 
-    return df
+    pop_col = pop_candidates[0]
+    dens_col = dens_candidates[0] if dens_candidates else pop_col
+
+    out = pd.DataFrame({
+        "county_town": site_series,
+        "population": pd.to_numeric(df[pop_col].astype(str).str.replace(",", "").str.strip(), errors="coerce"),
+        "pop_density": pd.to_numeric(df[dens_col].astype(str).str.replace(",", "").str.strip(), errors="coerce"),
+    })
+
+    out = out[(out["county_town"] != "") & out["population"].notna()].drop_duplicates(subset=["county_town"])
+    return out
 
 
 def main():
@@ -53,7 +85,6 @@ def main():
     df_bike = pd.read_csv("data/raw/bike_stations_raw.csv")
     raw_count = len(df_bike)
 
-    # 去除重複站點、保留 YouBike 2.0、過濾異常經緯度與無效車柱
     df_bike = df_bike.drop_duplicates(subset=["station_uid"])
     df_bike = df_bike[pd.to_numeric(df_bike["service_type"], errors="coerce") == 2]
     df_bike = df_bike[
@@ -63,7 +94,6 @@ def main():
     ].copy()
     print(f"   原始 {raw_count} 筆 -> 清理後保留 {len(df_bike)} 筆營運中 YouBike 2.0 站點")
 
-    # 轉為空間資料格式 (WGS84 / EPSG:4326)
     gdf_bike = gpd.GeoDataFrame(
         df_bike,
         geometry=gpd.points_from_xy(df_bike["lon"], df_bike["lat"]),
@@ -75,13 +105,24 @@ def main():
     if not shp_files:
         raise FileNotFoundError("找不到 data/raw/town_shp/ 底下的 .shp 檔案，請確認已解壓縮放入！")
 
-    gdf_town = gpd.read_file(shp_files[0]).to_crs("EPSG:4326")
-    gdf_town = gdf_town[["COUNTYNAME", "TOWNNAME", "geometry"]].copy()
+    # 自動挑選檔案最大的全臺鄉鎮市區界線圖（避開單一鄉鎮小檔案）
+    target_shp = max(shp_files, key=os.path.getsize)
+    print(f"   使用地圖界線檔：{os.path.basename(target_shp)}")
+
+    gdf_town = gpd.read_file(target_shp)
+    if gdf_town.crs is None:
+        crs_guess = "EPSG:3826" if gdf_town.total_bounds[0] > 1000 else "EPSG:4326"
+        gdf_town = gdf_town.set_crs(crs_guess)
+    gdf_town = gdf_town.to_crs("EPSG:4326")
+
+    county_col = [c for c in gdf_town.columns if c.upper() == "COUNTYNAME"][0]
+    town_col = [c for c in gdf_town.columns if c.upper() == "TOWNNAME"][0]
+    gdf_town = gdf_town[[county_col, town_col, "geometry"]].copy()
 
     gdf_joined = gpd.sjoin(gdf_bike, gdf_town, how="left", predicate="within")
     gdf_joined = gdf_joined.drop(columns=["index_right"]).drop_duplicates(subset=["station_uid"])
-    gdf_joined["county"] = gdf_joined["COUNTYNAME"].apply(normalize_tw_name)
-    gdf_joined["town"] = gdf_joined["TOWNNAME"].apply(normalize_tw_name)
+    gdf_joined["county"] = gdf_joined[county_col].apply(normalize_tw_name)
+    gdf_joined["town"] = gdf_joined[town_col].apply(normalize_tw_name)
     gdf_joined["county_town"] = gdf_joined["county"] + gdf_joined["town"]
 
     print("3. 計算每個站點距離最近捷運／輕軌／臺鐵車站的公尺數...")
@@ -92,7 +133,6 @@ def main():
         crs="EPSG:4326",
     )
 
-    # 轉換為臺灣二度分帶座標 (EPSG:3826)，單位為「公尺」
     bike_3826 = gdf_joined.to_crs("EPSG:3826")
     rail_3826 = gdf_rail.to_crs("EPSG:3826")
 
@@ -102,12 +142,10 @@ def main():
         how="left",
         distance_col="nearest_rail_dist_m",
     )
-    # 若多座車站距離完全相同，只保留一筆
     bike_with_rail = bike_with_rail.drop_duplicates(subset=["station_uid"]).copy()
     bike_with_rail["nearest_rail_dist_m"] = bike_with_rail["nearest_rail_dist_m"].round(1)
 
-    # 整理最終站點主表欄位
-    stations_cleaned = pd.DataFrame(bike_with_rail.drop(columns=["geometry", "index_right", "COUNTYNAME", "TOWNNAME"]))
+    stations_cleaned = pd.DataFrame(bike_with_rail.drop(columns=["geometry", "index_right", county_col, town_col]))
     stations_cleaned = stations_cleaned.rename(
         columns={
             "station_name_left": "station_name",
@@ -118,6 +156,7 @@ def main():
 
     print("4. 合併行政區人口統計，計算每萬人站數與每萬人車柱數...")
     df_pop = load_population_data("data/raw/population_raw.csv")
+    print(f"   成功讀取人口資料：{len(df_pop)} 筆（範例：{df_pop['county_town'].head(3).tolist()}）")
 
     district_agg = (
         stations_cleaned[stations_cleaned["county_town"] != ""]
@@ -138,7 +177,9 @@ def main():
         district_features["total_docks"] / district_features["population"] * 10000
     ).round(2)
 
-    # 匯出兩張乾淨主表
+    matched = district_features["population"].notna().sum()
+    print(f"   成功對應人口統計的行政區：{matched} / {len(district_features)} 區")
+
     os.makedirs("data/processed", exist_ok=True)
     stations_out = "data/processed/stations_cleaned.csv"
     district_out = "data/processed/district_features.csv"
@@ -146,9 +187,7 @@ def main():
     stations_cleaned.to_csv(stations_out, index=False, encoding="utf-8-sig")
     district_features.to_csv(district_out, index=False, encoding="utf-8-sig")
 
-    print("\n✅ 步驟 2 全部完成！已產出兩份乾淨資料表：")
-    print(f"   1. {stations_out}（共 {len(stations_cleaned)} 站）")
-    print(f"   2. {district_out}（共 {len(district_features)} 個行政區）")
+    print("\n✅ 步驟 2 重新產出完成！")
 
 
 if __name__ == "__main__":
