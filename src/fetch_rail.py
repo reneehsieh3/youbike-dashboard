@@ -3,92 +3,107 @@ import time
 import pandas as pd
 import requests
 
-# 1. 填入與剛剛相同的 TDX 金鑰（注意：上傳 GitHub 前務必刪除此處金鑰！）
-CLIENT_ID = ""
-CLIENT_SECRET = ""
+# 請填入你們的 TDX API 金鑰（若原本有放在 .env 也可以直接保留讀取方式）
+CLIENT_ID = os.getenv("TDX_CLIENT_ID", "yujuyen1211-3d7f4bc2-69f1-4598")
+CLIENT_SECRET = os.getenv("TDX_CLIENT_SECRET", "11adb99a-29d4-4b84-9ea0-4a57fc1a7d5b")
 
-TOKEN_URL = "https://tdx.transportdata.tw/auth/realms/TDXConnect/protocol/openid-connect/token"
-BASE_URL = "https://tdx.transportdata.tw/api/basic"
-
-# 雙北與桃園捷運／輕軌系統代碼
+# 全臺捷運與輕軌系統代碼對照表
 METRO_SYSTEMS = {
     "TRTC": "臺北捷運",
     "NTMC": "新北捷運",
     "NTDLRT": "淡海輕軌",
     "NTALRT": "安坑輕軌",
-    "TYMC": "桃園捷運",
+    "TYMC": "桃園機場捷運",
+    "TMRT": "臺中捷運",
+    "KRTC": "高雄捷運",
+    "KLRT": "高雄輕軌",
 }
 
-def get_access_token(client_id: str, client_secret: str) -> str:
-    resp = requests.post(
-        TOKEN_URL,
-        headers={"content-type": "application/x-www-form-urlencoded"},
-        data={
-            "grant_type": "client_credentials",
-            "client_id": client_id,
-            "client_secret": client_secret,
-        },
-        timeout=15,
-    )
+
+def get_tdx_token(client_id: str, client_secret: str) -> str:
+    url = "https://tdx.transportdata.tw/auth/realms/TDXConnect/protocol/openid-connect/token"
+    headers = {"content-type": "application/x-www-form-urlencoded"}
+    data = {
+        "grant_type": "client_credentials",
+        "client_id": client_id,
+        "client_secret": client_secret,
+    }
+    resp = requests.post(url, headers=headers, data=data, timeout=30)
     resp.raise_for_status()
     return resp.json()["access_token"]
 
-def request_with_retry(url: str, headers: dict, label: str) -> list:
-    while True:
-        resp = requests.get(url, headers=headers, params={"$format": "JSON"}, timeout=15)
+
+def fetch_json_with_retry(url: str, headers: dict) -> list:
+    for attempt in range(3):
+        resp = requests.get(url, headers=headers, timeout=30)
         if resp.status_code == 429:
-            print(f"抓到 {label} 時達到 TDX 頻率上限，自動休息 65 秒後繼續...")
-            time.sleep(65)
+            print("   觸發 TDX 頻率限制，等待 3 秒後重試...")
+            time.sleep(3)
             continue
         resp.raise_for_status()
         return resp.json()
+    return []
 
-def parse_station(item: dict, system_code: str, system_name: str) -> dict:
-    name_raw = item.get("StationName")
-    station_name = name_raw.get("Zh_tw") if isinstance(name_raw, dict) else name_raw
 
-    pos_obj = item.get("StationPosition") or {}
-    addr_raw = item.get("StationAddress")
-    address = addr_raw.get("Zh_tw") if isinstance(addr_raw, dict) else addr_raw
-
-    return {
-        "rail_system": system_code,
-        "system_name": system_name,
-        "station_uid": item.get("StationUID"),
-        "station_id": item.get("StationID"),
-        "station_name": station_name,
-        "lon": pos_obj.get("PositionLon"),
-        "lat": pos_obj.get("PositionLat"),
-        "address": address,
-    }
-
-def fetch_all_rail_stations(token: str) -> pd.DataFrame:
+def main():
+    print("取得 TDX Access Token...")
+    token = get_tdx_token(CLIENT_ID, CLIENT_SECRET)
     headers = {"authorization": f"Bearer {token}"}
     records = []
 
-    # 1. 抓取捷運與輕軌車站
-    for code, label in METRO_SYSTEMS.items():
-        url = f"{BASE_URL}/v2/Rail/Metro/Station/{code}"
-        data = request_with_retry(url, headers, label)
+    # 1. 抓取全臺捷運與輕軌（含台中捷運 TMRT、高雄捷運 KRTC、高雄輕軌 KLRT）
+    for code, sys_name in METRO_SYSTEMS.items():
+        url = f"https://tdx.transportdata.tw/api/basic/v2/Rail/Metro/Station/{code}?$format=JSON"
+        data = fetch_json_with_retry(url, headers)
         for item in data:
-            records.append(parse_station(item, code, label))
-        print(f"已完成 {label} ({code})：取得 {len(data)} 站")
-        time.sleep(2)
+            pos = item.get("StationPosition", {})
+            records.append({
+                "station_uid": item.get("StationUID"),
+                "station_name": item.get("StationName", {}).get("Zh_tw"),
+                "system_name": sys_name,
+                "lon": pos.get("PositionLon"),
+                "lat": pos.get("PositionLat"),
+            })
+        print(f"   已抓取 {sys_name} ({code})：{len(data)} 站")
+        time.sleep(0.4)
 
-    # 2. 抓取全臺臺鐵車站
-    tra_url = f"{BASE_URL}/v2/Rail/TRA/Station"
-    tra_data = request_with_retry(tra_url, headers, "臺鐵")
+    # 2. 抓取臺灣鐵路 (TRA)
+    tra_url = "https://tdx.transportdata.tw/api/basic/v2/Rail/TRA/Station?$format=JSON"
+    tra_data = fetch_json_with_retry(tra_url, headers)
     for item in tra_data:
-        records.append(parse_station(item, "TRA", "臺鐵"))
-    print(f"已完成 臺鐵 (TRA)：取得 {len(tra_data)} 站")
+        pos = item.get("StationPosition", {})
+        records.append({
+            "station_uid": item.get("StationUID"),
+            "station_name": item.get("StationName", {}).get("Zh_tw"),
+            "system_name": "臺灣鐵路",
+            "lon": pos.get("PositionLon"),
+            "lat": pos.get("PositionLat"),
+        })
+    print(f"   已抓取 臺灣鐵路 (TRA)：{len(tra_data)} 站")
+    time.sleep(0.4)
 
-    return pd.DataFrame(records)
+    # 3. 抓取臺灣高鐵 (THSR)
+    thsr_url = "https://tdx.transportdata.tw/api/basic/v2/Rail/THSR/Station?$format=JSON"
+    thsr_data = fetch_json_with_retry(thsr_url, headers)
+    for item in thsr_data:
+        pos = item.get("StationPosition", {})
+        records.append({
+            "station_uid": item.get("StationUID"),
+            "station_name": item.get("StationName", {}).get("Zh_tw"),
+            "system_name": "臺灣高鐵",
+            "lon": pos.get("PositionLon"),
+            "lat": pos.get("PositionLat"),
+        })
+    print(f"   已抓取 臺灣高鐵 (THSR)：{len(thsr_data)} 站")
 
-if __name__ == "__main__":
-    token = get_access_token(CLIENT_ID, CLIENT_SECRET)
-    df_rail = fetch_all_rail_stations(token)
+    df = pd.DataFrame(records).dropna(subset=["station_name", "lon", "lat"])
+    df = df[df["lon"].between(119.0, 123.0) & df["lat"].between(21.5, 25.5)]
+    df = df.drop_duplicates(subset=["station_uid"])
 
     os.makedirs("data/raw", exist_ok=True)
-    output_path = "data/raw/rail_stations_raw.csv"
-    df_rail.to_csv(output_path, index=False, encoding="utf-8-sig")
-    print(f"\n全部完成！共 {len(df_rail)} 筆軌道車站，已儲存至 {output_path}")
+    df.to_csv("data/raw/rail_stations_raw.csv", index=False, encoding="utf-8-sig")
+    print(f"\n✅ 全臺軌道車站更新完成！共 {len(df)} 站，已儲存至 data/raw/rail_stations_raw.csv")
+
+
+if __name__ == "__main__":
+    main()
