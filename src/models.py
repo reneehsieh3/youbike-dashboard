@@ -59,26 +59,27 @@ def factor(key, label, slider, description, available=True, note=""):
 
 
 @factor("rail", "離最近軌道站的距離",
-        param("rail", "軌道距離的指數（負值＝越靠近車站越多人借）", -1.0, 0.0, -0.34, 0.01),
-        "臺北迴歸結果：−0.34，距離變 2 倍，使用量少約 21%。")
+        param("rail", "軌道距離的指數（負值＝越靠近車站越多人借）", -1.0, 0.0, -0.29, 0.01),
+        "臺北校正結果：−0.29，距離變 2 倍，使用量少約 18%。")
 def rail_distance(st):
     d = st["nearest_rail_dist_m"]
     return d.fillna(d.median()).clip(lower=50)
 
 
 @factor("density", "行政區人口密度",
-        param("density", "人口密度的指數（正值＝越密集越多人借）", 0.0, 1.0, 0.50, 0.01),
-        "臺北迴歸結果：0.50，人口密度變 2 倍，使用量多約 41%。")
+        param("density", "人口密度的指數（正值＝越密集越多人借）", 0.0, 1.0, 0.46, 0.01),
+        "臺北校正結果：0.46，人口密度變 2 倍，使用量多約 38%。")
 def population_density(st):
     d = st["pop_density"]
     return d.fillna(d.median()).clip(lower=1)
 
 
-@factor("bus", "周邊公車站數量",
-        param("bus", "公車站數量的指數", 0.0, 1.0, 0.2, 0.01),
-        "", available=False, note="合併余如雁的公車站資料後開放")
-def bus_stops(st):
-    return st["bus_count"] + 1
+# 公車站因子：公車站資料尚未涵蓋新竹市，先不開放。資料補齊、算出每站的 bus_count 後再取消註解。
+# @factor("bus", "周邊公車站數量",
+#         param("bus", "公車站數量的指數", 0.0, 1.0, 0.2, 0.01),
+#         "站點周圍公車站越多，轉乘需求越高。")
+# def bus_stops(st):
+#     return st["bus_count"] + 1
 
 
 # ---------- 新增因子：複製上面任何一段，改名字、滑桿和計算方式 ----------

@@ -11,11 +11,10 @@ from src import flow_model as fm
 from src import models as md
 from src import validation as va
 
-st.set_page_config(page_title="預測模型分析", layout="wide")
-st.title("預測模型分析")
-st.caption("模型先用臺北 115 年 9 月的真實借出量校正，再套用到新竹市、臺中市，檢驗預測的站點使用量準不準。")
+st.title("📈 預測模型分析")
+st.caption("模型先用臺北 115 年 9 月的真實借出量校正，再套用到新竹市，檢驗預測的站點使用量準不準。")
 
-CITIES = ["臺北市", "臺中市", "新竹市"]
+CITIES = ["臺北市", "新竹市"]
 BASIC = "基本重力模型（車柱數＋距離）"
 DC = "雙重約束模型（自選因子）"
 
@@ -68,11 +67,8 @@ else:
             c2.caption(f["note"])
 
 with st.expander("共同設定"):
-    c1, c2 = st.columns(2)
-    intensity = c1.slider("外縣市使用強度（相對臺北）", 0.1, 1.5, 1.0, 0.05,
+    intensity = st.slider("外縣市使用強度（相對臺北）", 0.1, 1.5, 1.0, 0.05,
                           help="外縣市每個車柱的使用率是臺北的幾倍。1.0＝直接套用臺北的規律。")
-    tc_actual = c2.number_input("臺中市實際每日借出量", 10000, 300000, va.TAICHUNG_DAILY, 1000,
-                                help="預設 60,000：臺中市交通局統計平均每日約 6 萬多人次（聯合報 2026/7/17）")
 
 pred = predict(kind, tuple(sorted(settings.items())), intensity)
 base = predict(DC, (), intensity)   # 比較基準：只用車柱數
@@ -82,17 +78,15 @@ city = "新竹市" if hsinchu_actual is not None else "臺北市"
 actual = hsinchu_actual if city == "新竹市" else taipei_actual
 m = va.metrics(pred[city], actual)
 mb = va.metrics(base[city], actual)
-tc = pred["臺中市"].sum() / tc_actual - 1
-tcb = base["臺中市"].sum() / tc_actual - 1
 
 
 def pp(v):
     return f"{v * 100:+.0f} 個百分點"
 
 
-st.subheader("準確度")
+st.subheader("🎯 準確度")
 st.caption("箭頭為與「只用車柱數」相比的變化；綠色＝更準。")
-k1, k2, k3, k4 = st.columns(4)
+k1, k2, k3 = st.columns(3)
 k1.metric(f"{city}總量誤差", f"{m['總量誤差']:+.0%}",
           pp(abs(m["總量誤差"]) - abs(mb["總量誤差"])), delta_color="inverse",
           help="（預測總量 − 實際總量）÷ 實際總量，正＝高估、負＝低估")
@@ -101,11 +95,11 @@ k2.metric(f"{city}站點誤差", f"{m['站點誤差 WMAPE']:.0%}",
           help="所有站點的誤差加總 ÷ 實際總量（WMAPE），越低越好")
 k3.metric(f"{city}相關係數", f"{m['相關係數']:.2f}", f"{m['相關係數'] - mb['相關係數']:+.2f}",
           help="實際使用量越高的站，預測是否也越高；越接近 1 越好")
-k4.metric("臺中市總量誤差", f"{tc:+.0%}", pp(abs(tc) - abs(tcb)), delta_color="inverse",
-          help=f"臺中市全市預測 {pred['臺中市'].sum():,.0f} 次／日，實際 {tc_actual:,} 次／日")
 
 # ---------- 3. 實際 vs. 預測 ----------
-st.subheader(f"實際 vs. 預測：{city}各站點" + (f"（{hsinchu_period}）" if city == "新竹市" else ""))
+st.subheader("📊 實際 vs. 預測")
+
+st.caption(f"{city}{f'{hsinchu_period}' if city == '新竹市' else ''}各站點的實際使用量與模型預測。")
 sc = pd.concat([pred[city].rename("預測"), actual.rename("實際")], axis=1, join="inner")
 if city == "新竹市":
     sc = sc.join(hsinchu_df.set_index("name")["town"].rename("行政區"))
@@ -125,10 +119,10 @@ left.caption("每個點是一個站點。虛線＝預測完全正確；點在虛
 
 town = sc.groupby("行政區")[["實際", "預測"]].sum().reset_index().melt("行政區", var_name="類型", value_name="每日使用量")
 fig2 = px.bar(town, x="行政區", y="每日使用量", color="類型", barmode="group", text_auto=".0f", height=460,
-              color_discrete_map={"實際": "#444444", "預測": "#1f77b4"},
+              color_discrete_map={"實際": "#444444", "預測": "#2A9D8F"},
               labels={"行政區": "", "每日使用量": "每日使用量（次）"})
 right.plotly_chart(fig2, width="stretch")
-right.caption("各行政區加總：灰色＝實際，藍色＝預測。")
+right.caption("各行政區加總：灰色＝實際，綠色＝預測。")
 
 if hsinchu_actual is None:
     st.info("尚無新竹市站點資料，目前顯示臺北市（校正用資料）。請把 https://data.gov.tw/dataset/67784 下載的 "

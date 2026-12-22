@@ -4,9 +4,6 @@ import pandas as pd
 
 from src.flow_model import PATHS, DAYS_IN_MONTH, clean_name
 
-# 臺中市：交通局統計（聯合報 2026/7/17 報導）平均每日約 6 萬多人次租借
-TAICHUNG_DAILY = 60000
-
 # 新竹市各站每日使用筆數：政府資料開放平臺 https://data.gov.tw/dataset/67784
 # 原始檔放在 data/raw/hsinchu_usage.xlsx，執行 src/build_hsinchu.py 產生下面這個檔案
 HSINCHU_FILE = PATHS["stations"].parent / "hsinchu_station_daily.csv"

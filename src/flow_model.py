@@ -10,7 +10,7 @@ PATHS = {
     "districts": DATA / "processed" / "district_features.csv",
     "rail": DATA / "raw" / "rail_stations_raw.csv",
     "hourly": ROOT / "youbike_double_north_hourly_summary.csv",
-    "od": DATA / "processed" / "od_district.csv",          # 用src/build_od.py 產生
+    "od": DATA / "processed" / "taipei_od_district.csv",   # 臺北行政區起訖矩陣（fetch_taipei_od.py 產生）
     "bus": DATA / "processed" / "bus_stops.csv",           
 }
 DAYS_IN_MONTH = 30 
@@ -67,11 +67,14 @@ def load_taipei_hourly(stations: pd.DataFrame) -> pd.DataFrame:
 
 
 def load_real_od() -> pd.DataFrame | None:
-    """選用：執行 src/build_od.py 後產生的真實行政區起訖矩陣（9 月加總）。"""
+    """臺北真實行政區起訖矩陣（一個月加總），換算成每日平均；沒有檔案時回傳 None。"""
     p = PATHS["od"]
     if not p.exists():
         return None
-    od = pd.read_csv(p)
+    od = pd.read_csv(p, encoding="utf-8-sig")
+    for c in ["o_county", "d_county"]:          # 只有臺北市內的資料時沒有縣市欄位
+        if c not in od.columns:
+            od[c] = "臺北市"
     od["trips_day"] = od["trips"] / DAYS_IN_MONTH
     return od
 
