@@ -21,9 +21,12 @@ Mac：下載 .pkg 檔，一直按「繼續」就好。
 
 2. 下載專案
 
-到 GitHub 專案頁 https://github.com/reneehsieh3/youbike-dashboard，按綠色的 Code 按鈕，選 Download ZIP，下載後解壓縮到桌面。
+到 GitHub 專案頁 
+https://github.com/reneehsieh3/youbike-dashboard
+按 Code 按鈕，選 Download ZIP，下載後解壓縮到桌面。
 
 3. 打開終端機，進到專案資料夾
+
 Windows：打開解壓縮後的資料夾，在上方網址列輸入 cmd 再按 Enter，就會在這個資料夾開啟終端機。
 Mac：打開「終端機」App，輸入 cd （cd 後面有一個空格），把資料夾拖進視窗，再按 Enter。
 
