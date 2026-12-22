@@ -30,25 +30,25 @@ Mac：打開「終端機」App，輸入 cd （cd 後面有一個空格），把�
 4. 安裝套件（只要做一次）
 
 Windows 輸入：
-
+```
 py -m pip install -r requirements.txt
-
+```
 Mac 輸入：
-
+```
 python3 -m pip install -r requirements.txt
-
+```
 大約要等 1～3 分鐘，看到 Successfully installed 就完成了。
 
 5. 執行儀表板
 
 Windows：
-
+```
 py -m streamlit run app.py
-
+```
 Mac：
-
+```
 python3 -m streamlit run app.py
-
+```
 瀏覽器會自動打開儀表板。如果沒有自動打開，就手動開 http://localhost:8501。
 
 要關掉時，在終端機按 Ctrl + C。下次要再開，只要重做第 3 步和第 5 步。
