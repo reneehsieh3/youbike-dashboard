@@ -109,9 +109,12 @@ def hourly_profile(hourly: pd.DataFrame) -> pd.Series:
 
 # 雙重約束重力模型!!!!!!
 def gravity(origins: np.ndarray, dests: np.ndarray, dist: np.ndarray, beta: float,
-            iters: int = 200) -> np.ndarray:
-    """T_ij = A_i O_i B_j D_j exp(-beta d_ij)，以 Furness 疊代讓列和＝O、行和＝D。"""
+            iters: int = 200, max_km: float | None = None) -> np.ndarray:
+    """T_ij = A_i O_i B_j D_j exp(-beta d_ij)，以 Furness 疊代讓列和＝O、行和＝D。
+    max_km：超過這個距離的行政區之間視為不會騎（YouBike 是短程交通工具）。"""
     f = np.exp(-beta * dist)
+    if max_km is not None:
+        f = np.where(dist > max_km, 0.0, f)
     dests = dests * origins.sum() / max(dests.sum(), 1e-9)
     b = np.ones(len(dests))
     for _ in range(iters):
@@ -148,7 +151,7 @@ def calibrate_beta(od: pd.DataFrame, d: pd.DataFrame) -> float:
 def estimate_flows(districts: pd.DataFrame, county: str, hourly: pd.DataFrame,
                    real_od: pd.DataFrame | None, beta: float, intensity: float,
                    rail_weight: float = 0.0, growth: float = 0.0, years: int = 0,
-                   extra_docks: dict | None = None) -> tuple[pd.DataFrame, str]:
+                   extra_docks: dict | None = None, max_km: float = 15.0) -> tuple[pd.DataFrame, str]:
     d = districts[districts["county"] == county].reset_index(drop=True).copy()
     extra_docks = extra_docks or {}
     rate = taipei_rate(districts, hourly)
@@ -177,7 +180,7 @@ def estimate_flows(districts: pd.DataFrame, county: str, hourly: pd.DataFrame,
 
     O, D = O * scale, D * scale
     m = distance_matrix(d)
-    T = gravity(O, D, m, beta)
+    T = gravity(O, D, m, beta, max_km=max_km)
 
     towns = d["town"].to_numpy()
     flows = pd.DataFrame({"o_town": np.repeat(towns, len(towns)), "d_town": np.tile(towns, len(towns)),

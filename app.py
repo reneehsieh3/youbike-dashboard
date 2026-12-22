@@ -1,5 +1,7 @@
 import os
 
+import numpy as np
+
 import pandas as pd
 import plotly.express as px
 import pydeck as pdk
@@ -12,6 +14,8 @@ st.set_page_config(page_title="YouBike 區域移動估計", layout="wide")
 # 之後可以做調整功能！
 TOP_N = 60          # 地圖上畫前＿＿大流向
 INTENSITY = 0.5     # 外縣市使用強度（相對臺北）
+MIN_ARC = 10        # 每日少於 10 次的跨區流向不畫（避免把很少的移動畫得很明顯）
+MAX_KM = 15         # 超過 15 公里的行政區之間視為不會騎 YouBike
 
 # 讀資料 
 WATCH = [fm.PATHS[k] for k in ["stations", "districts", "rail", "hourly", "od"]]
@@ -63,10 +67,10 @@ else:
 # 計算區域移動
 flows, kind = None, None
 if county != "全臺":
-    flows, kind = fm.estimate_flows(districts, county, hourly, real_od, beta, INTENSITY)
+    flows, kind = fm.estimate_flows(districts, county, hourly, real_od, beta, INTENSITY, max_km=MAX_KM)
 
 # 標題與指標
-st.title("YouBike 區域移動估計")
+st.title("全臺 YouBike 區域移動估計" if county == "全臺" else f"{county} YouBike 區域移動估計")
 if county == "全臺":
     st.caption("全臺站點與軌道車站分布。選擇左側縣市可查看該縣市的區域移動。")
 else:
@@ -75,12 +79,15 @@ else:
 
 sel_st = stations if county == "全臺" else stations[stations["county"] == county]
 sel_rail = rail if county == "全臺" else rail[rail["county"] == county]
-c1, c2, c3, c4 = st.columns(4)
+c1, c2, c3, c4, c5 = st.columns(5)
 c1.metric("YouBike 站點", f"{len(sel_st):,}")
 c2.metric("車柱數", f"{int(sel_st['total_docks'].sum()):,}")
 c3.metric("軌道車站", f"{len(sel_rail):,}")
 if flows is not None:
-    c4.metric("每日區域移動量", f"{flows['trips_day'].sum():,.0f} 次")
+    total = flows["trips_day"].sum()
+    intra = flows.loc[flows["o_town"] == flows["d_town"], "trips_day"].sum()
+    c4.metric("每日騎乘量", f"{total:,.0f} 次")
+    c5.metric("同區借還比例", f"{intra / total:.0%}", help="在同一個行政區借車、也在同一區還車的比例")
 else:
     c4.metric("涵蓋縣市", f"{stations['county'].nunique()}")
 
@@ -101,8 +108,18 @@ for flag, k, color in [(show_metro, "捷運／輕軌", [0, 160, 255, 230]),
                                 get_fill_color=color, stroked=True, get_line_color=[255, 255, 255],
                                 line_width_min_pixels=1, pickable=True))
 if show_flow and flows is not None:
-    arcs = flows[flows["o_town"] != flows["d_town"]].nlargest(TOP_N, "trips_day").copy()
-    arcs["w"] = 1 + 9 * arcs["trips_day"] / arcs["trips_day"].max()
+    # 同區借還：在行政區中心畫圓，越大＝同區騎乘越多
+    same = flows[flows["o_town"] == flows["d_town"]].copy()
+    same["r"] = 100 + 25 * np.sqrt(same["trips_day"])
+    same["tip"] = (same["o_town"] + " 同區借還：" + same["trips_day"].round(0).astype(int).astype(str) + " 次/日")
+    layers.append(pdk.Layer("ScatterplotLayer", same, get_position="[o_lon, o_lat]", get_radius="r",
+                            get_fill_color=[255, 255, 255, 50], stroked=True,
+                            get_line_color=[255, 255, 255, 180], line_width_min_pixels=1, pickable=True))
+
+    # 跨區移動：只畫每日 MIN_ARC 次以上的，線寬依實際次數（不同縣市可以直接比較）
+    arcs = flows[(flows["o_town"] != flows["d_town"]) & (flows["trips_day"] >= MIN_ARC)]
+    arcs = arcs.nlargest(TOP_N, "trips_day").copy()
+    arcs["w"] = (arcs["trips_day"] / 50).clip(1, 12)
     arcs["tip"] = (arcs["o_town"] + " → " + arcs["d_town"] + "："
                    + arcs["trips_day"].round(0).astype(int).astype(str) + " 次/日")
     layers.append(pdk.Layer("ArcLayer", arcs, get_source_position="[o_lon, o_lat]",
@@ -123,7 +140,10 @@ else:
     deck = pdk.Deck(layers=layers, initial_view_state=view, tooltip=tooltip,
                     map_provider="carto", map_style="dark")
 st.pydeck_chart(deck, height=560)
-st.caption("黃點：YouBike（大小＝車柱數）　藍點：捷運／輕軌　紅點：臺鐵　弧線：橘色起點 → 青色終點")
+if show_flow and flows is not None and arcs.empty:
+    st.info(f"{county}沒有每日 {MIN_ARC} 次以上的跨區移動，騎乘幾乎都在同一區內借還。")
+st.caption("黃點：YouBike（大小＝車柱數）　藍點：捷運／輕軌　紅點：臺鐵　"
+           f"白圈：同區借還（越大越多）　弧線：跨區移動，橘色起點 → 青色終點（只畫每日 {MIN_ARC} 次以上）")
 
 # 全臺：各縣市排行
 if county == "全臺":
