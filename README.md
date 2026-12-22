@@ -1,17 +1,57 @@
 # YouBike 區域移動估計儀表板
 
-資料科學程式設計 期末專題｜第（不知道）組
-謝淇芮、彭宥瑄、余如雁、許涵瑜、田宜禾
+資料科學程式設計 期末專題｜
+組員：謝淇芮、彭宥瑄、余如雁、許涵瑜、田宜禾
 
 用臺北市 YouBike 逐筆借還紀錄找出騎乘流向的規律，再以重力模型推估其他縣市行政區之間的流向。
+## 參考簡報
+https://canva.link/z4ht46bw3yq9j1n
 
-## 執行
-```
-python -m pip install -r requirements.txt
-python -m streamlit run app.py
-```
+## 儀表板連結 （持續更新）
+https://youbike-flow-estimation.streamlit.app/
 
-選用：要用 Mapbox 底圖，在 `.streamlit/secrets.toml` 寫入 `MAPBOX_TOKEN = "pk.…"`（此檔不上傳）。
+
+## 如何在你的電腦上執行？（詳細說明版本）
+1. 安裝 Python（只要做一次）
+
+到 https://www.python.org/downloads/ 下載 Python 3.12，然後安裝：
+
+Windows：安裝畫面最下面要勾選「Add python.exe to PATH」，再按 Install Now。這一步最常漏掉。
+Mac：下載 .pkg 檔，一直按「繼續」就好。
+
+2. 下載專案
+
+到 GitHub 專案頁 https://github.com/reneehsieh3/youbike-dashboard，按綠色的 Code 按鈕，選 Download ZIP，下載後解壓縮到桌面。
+
+3. 打開終端機，進到專案資料夾
+Windows：打開解壓縮後的資料夾，在上方網址列輸入 cmd 再按 Enter，就會在這個資料夾開啟終端機。
+Mac：打開「終端機」App，輸入 cd （cd 後面有一個空格），把資料夾拖進視窗，再按 Enter。
+
+4. 安裝套件（只要做一次）
+
+Windows 輸入：
+
+py -m pip install -r requirements.txt
+
+Mac 輸入：
+
+python3 -m pip install -r requirements.txt
+
+大約要等 1～3 分鐘，看到 Successfully installed 就完成了。
+
+5. 執行儀表板
+
+Windows：
+
+py -m streamlit run app.py
+
+Mac：
+
+python3 -m streamlit run app.py
+
+瀏覽器會自動打開儀表板。如果沒有自動打開，就手動開 http://localhost:8501。
+
+要關掉時，在終端機按 Ctrl + C。下次要再開，只要重做第 3 步和第 5 步。
 
 ## 資料夾結構
 
@@ -44,3 +84,6 @@ youbike_double_north_hourly_summary.csv  臺北 115 年 9 月借還紀錄的站�
 - 內政部：鄉鎮市區人口（114 年底）、鄉鎮市區界線（TOWN_MOI_1140318）
 
 以上皆依政府資料開放授權條款第 1 版使用。
+
+## 模型參考資料
+https://metricgate.com/docs/zh-tw/spatial-interaction-model-gravity/
