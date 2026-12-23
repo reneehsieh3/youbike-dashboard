@@ -1,8 +1,3 @@
-"""YouBike 區域移動估計儀表板（主程式）
-
-執行：python -m streamlit run app.py
-三個頁面放在 pages/，由下面的 st.navigation 決定順序、名稱與圖示。
-"""
 import streamlit as st
 
 st.set_page_config(page_title="YouBike 區域移動估計儀表板", page_icon="🚲", layout="wide")

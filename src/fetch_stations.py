@@ -3,7 +3,6 @@ import time
 import pandas as pd
 import requests
 
-# 1. 填入你的 TDX 金鑰（注意：上傳 GitHub 前務必刪除此處金鑰！）
 CLIENT_ID = ""
 CLIENT_SECRET = ""
 

@@ -1,11 +1,11 @@
-"""驗證用的實際資料與誤差指標。"""
+"""驗證用"""
 import numpy as np
 import pandas as pd
 
 from src.flow_model import PATHS, DAYS_IN_MONTH, clean_name
 
 # 新竹市各站每日使用筆數：政府資料開放平臺 https://data.gov.tw/dataset/67784
-# 原始檔放在 data/raw/hsinchu_usage.xlsx，執行 src/build_hsinchu.py 產生下面這個檔案
+# 原始檔太大放在 data/raw/hsinchu_usage.xlsx，執行 src/build_hsinchu.py 產生下面這個檔案
 HSINCHU_FILE = PATHS["stations"].parent / "hsinchu_station_daily.csv"
 
 

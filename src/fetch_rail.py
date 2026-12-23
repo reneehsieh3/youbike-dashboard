@@ -3,14 +3,12 @@ import time
 import pandas as pd
 import requests
 
-# 1. 填入與剛剛相同的 TDX 金鑰（注意：上傳 GitHub 前務必刪除此處金鑰！）
 CLIENT_ID = ""
 CLIENT_SECRET = ""
 
 TOKEN_URL = "https://tdx.transportdata.tw/auth/realms/TDXConnect/protocol/openid-connect/token"
 BASE_URL = "https://tdx.transportdata.tw/api/basic"
 
-# 雙北與桃園捷運／輕軌系統代碼
 METRO_SYSTEMS = {
     "TRTC": "臺北捷運",
     "NTMC": "新北捷運",

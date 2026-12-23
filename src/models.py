@@ -1,7 +1,7 @@
 """預測模型：估計「每個站點每天被借出幾次」。
 
 為什麼比較站點借出量？
-臺中、新竹沒有「從哪站騎到哪站」的資料，只有使用量，所以能驗證的是模型估計的使用量準不準。
+新竹沒有「從哪站騎到哪站」的資料，只有使用量，所以能驗證的是模型估計的使用量準不準。
 
 兩種模型：
 1. 基本重力模型：用車柱數和站點間的距離估計（周邊站點越多、越近，借出量越大）
@@ -12,7 +12,6 @@
 2. 用臺北的真實借出量自動校正比例 k，讓臺北總量剛好對上
 3. 外縣市再乘上「使用強度」（外縣市使用率相對於臺北）
 
-新增因子：照最下面的範例，用 @factor(...) 加一個函式，儀表板就會多一個勾選框。
 """
 import numpy as np
 import pandas as pd
@@ -25,7 +24,7 @@ def param(key, label, min_value, max_value, default, step):
     return dict(key=key, label=label, min_value=min_value, max_value=max_value, value=default, step=step)
 
 
-# ================== 模型 1：基本重力模型 ==================
+# 模型 1：基本重力模型 
 BASIC_PARAMS = [
     param("alpha", "α：起點站車柱數的影響", 0.0, 2.0, 1.0, 0.1),
     param("beta", "β：周邊站點車柱數的影響", 0.0, 2.0, 1.0, 0.1),
@@ -45,7 +44,7 @@ def basic_gravity(st, p):
     return pd.Series(m ** p["alpha"] * reach, index=st.index)
 
 
-# ================== 模型 2：雙重約束模型的因子 ==================
+# 模型 2：雙重約束模型的因子
 FACTORS = {}
 
 
@@ -74,7 +73,7 @@ def population_density(st):
     return d.fillna(d.median()).clip(lower=1)
 
 
-# 公車站因子：公車站資料尚未涵蓋新竹市，先不開放。資料補齊、算出每站的 bus_count 後再取消註解。
+# 公車站因子
 # @factor("bus", "周邊公車站數量",
 #         param("bus", "公車站數量的指數", 0.0, 1.0, 0.2, 0.01),
 #         "站點周圍公車站越多，轉乘需求越高。")
@@ -82,7 +81,7 @@ def population_density(st):
 #     return st["bus_count"] + 1
 
 
-# ---------- 新增因子：複製上面任何一段，改名字、滑桿和計算方式 ----------
+# ---------- 其他新增因子----------
 # @factor("school", "500 公尺內學校數", param("school", "學校數的指數", 0.0, 1.0, 0.2, 0.01), "說明")
 # def school_count(st):
 #     return st["school_count"] + 1
@@ -96,7 +95,7 @@ def doubly_constrained(st, exponents: dict):
     return out
 
 
-# ================== 共同流程 ==================
+# 流程 
 def run_model(fn, stations_by_county, taipei_actual, intensity):
     """用臺北校正比例後，回傳各縣市每個站點的每日借出量預測。fn(st) 回傳相對大小。"""
     tp = stations_by_county["臺北市"]

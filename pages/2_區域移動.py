@@ -1,4 +1,4 @@
-"""頁面 2：區域移動（最早版本的 app.py 搬過來）"""
+"""頁面 2：區域移動"""
 import os
 
 import numpy as np
@@ -10,7 +10,6 @@ import streamlit as st
 
 from src import flow_model as fm
 
-# set_page_config 寫在 app.py（總入口），這裡不用再寫
 
 # 之後可以做調整功能！
 TOP_N = 60          # 地圖上畫前＿＿大流向

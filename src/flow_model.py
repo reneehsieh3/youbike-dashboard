@@ -171,7 +171,7 @@ def estimate_flows(districts: pd.DataFrame, county: str, hourly: pd.DataFrame,
         kind = "模型推估"
     O, D = np.array(O, dtype=float), np.array(D, dtype=float)
 
-    # 情境：新增車柱（以臺北每車柱騎乘次數換算新增的借還量）
+    # 情境：新增車柱
     for town, add in extra_docks.items():
         i = d.index[d["town"] == town]
         add_trips = add * rate * (1 if county == "臺北市" else intensity)
